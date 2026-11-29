@@ -1,6 +1,6 @@
 # Smart Clinic
 
-Responsive clinic-management demonstration built with React, TypeScript and Vite, with a small Node API for the optional OpenAI assistant.
+Responsive clinic-management demonstration built with React, TypeScript and Vite, with a small Node API for the optional Gemini assistant.
 
 ## Project layout
 
@@ -19,15 +19,15 @@ package.json   Root development scripts and shared dependencies
 
 Registration and login use the Node backend. Passwords are scrypt-hashed in a local SQLite database, bearer sessions expire after 24 hours, and doctor/nurse registration requires a clinic invite code. Set a private `STAFF_SIGNUP_CODE` in `backend/.env` before creating staff accounts.
 
-The assistant stays inactive until an OpenAI API key is configured as `OPENAI_API_KEY` in `backend/.env`. Never put this key in a `VITE_` variable or frontend code. Create/manage the key through your own OpenAI API account. The backend uses the Responses API and restricts the assistant to general platform/clinic-operations help, not diagnosis or treatment advice.
+The local assistant uses a Gemini API key configured as `GEMINI_API_KEY` in `backend/.env`. Never put this key in a `VITE_` variable or frontend code. Create/manage the key in Google AI Studio. The backend restricts the assistant to general platform and clinic-operations help, not diagnosis or treatment advice. `GEMINI_MODEL` is optional and defaults to `gemini-3.8-flash`.
 
 For contact form email delivery, set `CONTACT_RECIPIENT_EMAIL`, `CONTACT_FROM_EMAIL` (a sender verified with your email provider), and `RESEND_API_KEY` in `backend/.env`. The server saves submissions to SQLite and sends them through the Resend Email API. If delivery isn't configured or accepted, the form reports that clearly instead of claiming the email was sent. Provider acceptance confirms the send request was accepted, but does not prove the recipient's inbox received it.
 
 ## Deploy chat on Vercel
 
-The Vercel deployment serves the frontend and the `api/assistant.js` serverless endpoint. In the Vercel project, add `OPENAI_API_KEY` as a server-side Environment Variable for Production (and Preview if needed), then redeploy. Optionally set `OPENAI_MODEL`; the default is `gpt-4.1-mini`. Never use a `VITE_` prefix for the key. The local Node API uses `backend/.env`, while the Vercel function reads Vercel project environment variables.
+The Vercel deployment serves the frontend and the `api/assistant.js` serverless endpoint. In the Vercel project, add `GEMINI_API_KEY` as a server-side Environment Variable for Production (and Preview if needed), then redeploy. Optionally set `GEMINI_MODEL`; the default is `gemini-3.8-flash`. Never use a `VITE_` prefix for the key. The local Node API uses `backend/.env`, while the Vercel function reads Vercel project environment variables.
 
-The Vercel assistant endpoint returns a visible setup or provider error when a key is missing, invalid, out of credit, or cannot access the selected model.
+The Vercel assistant endpoint returns a visible setup or provider error when a key is missing, invalid, over quota, or cannot access the selected model.
 
 ## Demo limitations
 

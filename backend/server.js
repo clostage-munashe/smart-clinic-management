@@ -14,8 +14,8 @@ try {
 
 const port = Number(process.env.PORT || 8787)
 const allowedOrigin = process.env.FRONTEND_ORIGIN || 'http://localhost:5173'
-let apiKey = process.env.OPENAI_API_KEY
-let model = process.env.OPENAI_MODEL || 'gpt-6.2-astra'
+let geminiApiKey = process.env.GEMINI_API_KEY
+let geminiModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash'
 let resendApiKey = process.env.RESEND_API_KEY
 let supportEmail = process.env.CONTACT_RECIPIENT_EMAIL
 let fromEmail = process.env.CONTACT_FROM_EMAIL
@@ -30,8 +30,8 @@ function refreshIntegrationConfig() {
       if (match && match[2].trim()) process.env[match[1]] = match[2].replace(/^['"]|['"]$/g, '')
     }
   } catch { /* environment variables may be supplied by the host */ }
-  apiKey = process.env.OPENAI_API_KEY
-  model = process.env.OPENAI_MODEL || 'gpt-6.2-astra'
+  geminiApiKey = process.env.GEMINI_API_KEY
+  geminiModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash'
   resendApiKey = process.env.RESEND_API_KEY
   supportEmail = process.env.CONTACT_RECIPIENT_EMAIL
   fromEmail = process.env.CONTACT_FROM_EMAIL
@@ -140,7 +140,7 @@ const server = createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end() }
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
-  if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { ok: true, aiConfigured: Boolean(apiKey), contactConfigured: Boolean(resendApiKey && supportEmail && fromEmail), supportEmail: supportEmail || null })
+  if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { ok: true, aiConfigured: Boolean(geminiApiKey), contactConfigured: Boolean(resendApiKey && supportEmail && fromEmail), supportEmail: supportEmail || null })
   if (req.method === 'POST' && url.pathname === '/api/auth/register') {
     try {
       const body = await readBody(req)
@@ -292,37 +292,34 @@ const server = createServer(async (req, res) => {
   const message = body.message
   if (typeof message !== 'string' || !message.trim()) return json(res, 400, { error: 'A message is required' })
   if (message.length > 2_000) return json(res, 413, { error: 'Message is too long' })
-  if (!apiKey) return json(res, 200, { answer: demoAssistantReply(message), mode: 'demo' })
+  if (!geminiApiKey) return json(res, 200, { answer: demoAssistantReply(message), mode: 'demo' })
 
   try {
-    const response = await fetch('https://api.openai.com/v1/responses', {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      headers: { 'x-goog-api-key': geminiApiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model,
-        instructions: 'You are Smart Clinic’s general platform assistant. Answer questions about using the app and general clinic operations. Do not diagnose, triage, recommend treatment or medication, or ask for personal patient data. If asked for medical advice or emergencies, direct the person to a qualified clinician or local emergency services. Be concise and clearly state uncertainty.',
-        input: message.trim(),
-        max_output_tokens: 350,
+        systemInstruction: { parts: [{ text: "You are Smart Clinic's general platform assistant. Answer questions about using the app and general clinic operations. Do not diagnose, triage, recommend treatment or medication, or ask for personal patient data. If asked for medical advice or emergencies, direct the person to a qualified clinician or local emergency services. Be concise and clearly state uncertainty." }] },
+        contents: [{ role: 'user', parts: [{ text: message.trim() }] }],
+        generationConfig: { maxOutputTokens: 350 },
       }),
       signal: AbortSignal.timeout(30_000),
     })
-    const data = await response.json()
+    const data = await response.json().catch(() => ({}))
     if (!response.ok) {
       const apiError = data?.error || {}
-      const code = apiError.code || apiError.type || 'unknown_error'
-      console.error('OpenAI request failed:', response.status, code)
+      const code = apiError.status || apiError.code || 'unknown_error'
+      console.error('Gemini request failed:', response.status, code)
       const explanation = response.status === 429
-        ? ['insufficient_quota','credit_balance_exhausted','organization_spend_limit_exceeded','project_spend_limit_exceeded','organization_usage_limit_exceeded'].includes(code)
-          ? 'OpenAI rejected the request because this API project may have no available credit or has reached a usage limit. Check the API project’s billing and limits. '
-          : 'OpenAI rate-limited this request. Wait a little and try again. '
-        : `OpenAI returned ${response.status} (${code}). Check the API key, project access and model settings. `
+        ? 'Gemini has reached a request or usage limit. Check your Google AI Studio usage and billing. '
+        : `Gemini returned ${response.status} (${code}). Check the API key, model access and project settings. `
       return json(res, 200, { answer: `${explanation}${demoAssistantReply(message)}`, mode: 'demo', providerError: code })
     }
-    const answer = (data.output || []).flatMap(item => item.content || []).filter(item => item.type === 'output_text').map(item => item.text).join('\n').trim()
+    const answer = (data.candidates?.[0]?.content?.parts || []).map(item => item.text || '').join('\n').trim()
     if (!answer) return json(res, 502, { error: 'The assistant returned no text.' })
     return json(res, 200, { answer, mode: 'ai' })
   } catch (error) {
-    console.error('Assistant request error:', error instanceof Error ? error.message : 'unknown error')
+    console.error('Gemini assistant request error:', error instanceof Error ? error.message : 'unknown error')
     return json(res, 200, { answer: demoAssistantReply(message), mode: 'demo' })
   }
 })

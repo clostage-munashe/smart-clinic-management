@@ -15,35 +15,37 @@ export default async function handler(req, res) {
   if (!message) return sendJson(res, 400, { error: 'A message is required.' })
   if (message.length > MAX_MESSAGE_LENGTH) return sendJson(res, 413, { error: 'Message is too long.' })
 
-  const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) return sendJson(res, 503, { error: 'The assistant is not configured. Add OPENAI_API_KEY to the Vercel project environment variables.' })
+  const apiKey = process.env.GEMINI_API_KEY
+  if (!apiKey) return sendJson(res, 503, { error: 'The assistant is not configured. Add GEMINI_API_KEY to the Vercel project environment variables.' })
 
+  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash'
   try {
-    const response = await fetch('https://api.openai.com/v1/responses', {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL || 'gpt-4.1-mini',
-        instructions: 'You are Smart Clinic’s general platform assistant. Answer questions about using the app and general clinic operations. Do not diagnose, triage, recommend treatment or medication, or ask for personal patient data. For emergencies, direct the person to qualified local emergency services. Be concise.',
-        input: message,
-        max_output_tokens: 350,
+        systemInstruction: { parts: [{ text: 'You are Smart Clinic’s general platform assistant. Answer questions about using the app and general clinic operations. Do not diagnose, triage, recommend treatment or medication, or ask for personal patient data. For emergencies, direct the person to qualified local emergency services. Be concise.' }] },
+        contents: [{ role: 'user', parts: [{ text: message }] }],
+        generationConfig: { maxOutputTokens: 350 },
       }),
       signal: AbortSignal.timeout(30_000),
     })
     const data = await response.json().catch(() => ({}))
     if (!response.ok) {
-      const code = data?.error?.code || data?.error?.type || 'unknown_error'
-      console.error('OpenAI assistant request rejected:', response.status, code)
-      const error = response.status === 429 && ['insufficient_quota', 'credit_balance_exhausted', 'organization_spend_limit_exceeded', 'project_spend_limit_exceeded'].includes(code)
-        ? 'OpenAI has no available API credit or has reached a usage limit. Check billing and project limits.'
-        : `OpenAI could not answer this request (${code}). Check the API key, model access and project limits.`
+      const errorInfo = data?.error || {}
+      const code = errorInfo.status || errorInfo.code || 'unknown_error'
+      console.error('Gemini assistant request rejected:', response.status, code)
+      const error = response.status === 429
+        ? 'Gemini has reached a request or usage limit. Check your Google AI Studio usage and billing.'
+        : `Gemini could not answer this request (${code}). Check the API key, model access and project settings.`
       return sendJson(res, 502, { error })
     }
-    const answer = (data.output || []).flatMap(item => item.content || []).filter(item => item.type === 'output_text').map(item => item.text).join('\n').trim()
-    if (!answer) return sendJson(res, 502, { error: 'The assistant returned an empty answer. Please try again.' })
-    return sendJson(res, 200, { answer, mode: 'ai' })
+
+    const answer = (data.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('\n').trim()
+    if (!answer) return sendJson(res, 502, { error: 'Gemini returned an empty answer. Please try again.' })
+    return sendJson(res, 200, { answer, mode: 'gemini' })
   } catch (error) {
-    console.error('Assistant request failed:', error instanceof Error ? error.message : 'unknown error')
-    return sendJson(res, 502, { error: 'The assistant service could not be reached. Please try again shortly.' })
+    console.error('Gemini assistant request failed:', error instanceof Error ? error.message : 'unknown error')
+    return sendJson(res, 502, { error: 'Gemini could not be reached. Please try again shortly.' })
   }
 }
