@@ -19,8 +19,10 @@ let geminiModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash'
 let resendApiKey = process.env.RESEND_API_KEY
 let supportEmail = process.env.CONTACT_RECIPIENT_EMAIL
 let fromEmail = process.env.CONTACT_FROM_EMAIL
+let staffAllowedEmails = (process.env.STAFF_ALLOWED_EMAILS || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean)
 const limit = 8_000
 const lastContactSubmit = new Map()
+const lastStaffInviteRequest = new Map()
 
 function refreshIntegrationConfig() {
   try {
@@ -35,6 +37,7 @@ function refreshIntegrationConfig() {
   resendApiKey = process.env.RESEND_API_KEY
   supportEmail = process.env.CONTACT_RECIPIENT_EMAIL
   fromEmail = process.env.CONTACT_FROM_EMAIL
+  staffAllowedEmails = (process.env.STAFF_ALLOWED_EMAILS || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean)
 }
 const db = new DatabaseSync(fileURLToPath(new URL('./smartclinic.sqlite', import.meta.url)))
 db.exec(`
@@ -77,8 +80,17 @@ db.exec(`
     provider_id TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS staff_invites (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL COLLATE NOCASE,
+    code_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
   CREATE INDEX IF NOT EXISTS appointments_user_idx ON appointments(user_id, appointment_date);
   CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
+  CREATE INDEX IF NOT EXISTS staff_invites_email_idx ON staff_invites(email, expires_at);
 `)
 
 async function readBody(req) {
@@ -151,7 +163,13 @@ const server = createServer(async (req, res) => {
       const clinic = body.clinic
       if (name.length < 2 || name.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 10) return json(res, 400, { error: 'Enter a name, valid email, and password with at least 10 characters.' })
       if (!['patient', 'doctor', 'nurse'].includes(role) || !['Public clinic', 'Private clinic', 'Hospital'].includes(clinic)) return json(res, 400, { error: 'Select a valid role and clinic type.' })
-      if (role !== 'patient' && (!process.env.STAFF_SIGNUP_CODE || body.staffCode !== process.env.STAFF_SIGNUP_CODE)) return json(res, 403, { error: 'A valid clinic staff invite code is required for doctor and nurse accounts.' })
+      if (role !== 'patient') {
+        const code = typeof body.staffCode === 'string' ? body.staffCode.trim() : ''
+        const codeHash = createHash('sha256').update(code).digest('hex')
+        const invite = db.prepare('SELECT id FROM staff_invites WHERE email=? AND code_hash=? AND used_at IS NULL AND expires_at>? ORDER BY created_at DESC LIMIT 1').get(email, codeHash, Date.now())
+        if (!invite) return json(res, 403, { error: 'Request a current staff invite code for this email before creating a doctor or nurse account.' })
+        db.prepare('UPDATE staff_invites SET used_at=? WHERE id=? AND used_at IS NULL').run(Date.now(), invite.id)
+      }
       const salt = randomBytes(16).toString('hex')
       const passwordHash = `${salt}$${scryptSync(password, salt, 64).toString('hex')}`
       const user = { id: randomBytes(16).toString('hex'), name, email, role, clinic_type: clinic }
@@ -162,6 +180,51 @@ const server = createServer(async (req, res) => {
       if (String(error).includes('UNIQUE constraint failed')) return json(res, 409, { error: 'An account with this email already exists.' })
       console.error('Registration failed:', error instanceof Error ? error.message : 'unknown error')
       return json(res, 500, { error: 'Could not create the account.' })
+    }
+  }
+  if (req.method === 'POST' && url.pathname === '/api/auth/request-staff-invite') {
+    try {
+      const body = await readBody(req)
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 400, { error: 'Enter a valid staff email address.' })
+      if (!resendApiKey || !fromEmail) return json(res, 503, { error: 'Staff email delivery is not configured. Ask the clinic administrator to set up email delivery.' })
+      const lastRequest = lastStaffInviteRequest.get(email) || 0
+      if (Date.now() - lastRequest < 60_000) return json(res, 429, { error: 'Wait one minute before requesting another code.' })
+      lastStaffInviteRequest.set(email, Date.now())
+      if (!staffAllowedEmails.includes(email)) return json(res, 202, { message: 'If this address is approved by the clinic, an invite code will arrive by email.' })
+
+      const code = String(randomBytes(4).readUInt32BE(0) % 1_000_000).padStart(6, '0')
+      const codeHash = createHash('sha256').update(code).digest('hex')
+      const id = randomBytes(16).toString('hex')
+      db.prepare('UPDATE staff_invites SET used_at=? WHERE email=? AND used_at IS NULL').run(Date.now(), email)
+      db.prepare('INSERT INTO staff_invites(id,email,code_hash,expires_at) VALUES(?,?,?,?)').run(id, email, codeHash, Date.now() + 15 * 60 * 1000)
+      try {
+        const delivery = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${resendApiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': `smartclinic-staff-invite-${id}` },
+          body: JSON.stringify({
+            from: fromEmail,
+            to: [email],
+            subject: 'Your Smart Clinic staff invite code',
+            text: `Your Smart Clinic staff sign-up code is ${code}. It expires in 15 minutes and can only be used once. If you did not request this code, you can ignore this email.`,
+          }),
+          signal: AbortSignal.timeout(20_000),
+        })
+        if (!delivery.ok) {
+          db.prepare('DELETE FROM staff_invites WHERE id=?').run(id)
+          console.error('Staff invite email provider rejected a request:', delivery.status)
+          return json(res, 502, { error: 'The email provider could not send the staff invite. Check the clinic email configuration.' })
+        }
+        return json(res, 202, { message: 'If this address is approved by the clinic, an invite code will arrive by email.' })
+      } catch (error) {
+        db.prepare('DELETE FROM staff_invites WHERE id=?').run(id)
+        console.error('Staff invite email delivery failed:', error instanceof Error ? error.message : 'unknown error')
+        return json(res, 502, { error: 'We could not send the staff invite email. Please try again later.' })
+      }
+    } catch (error) {
+      if (error?.status) return json(res, error.status, { error: error.message })
+      console.error('Staff invite request failed:', error instanceof Error ? error.message : 'unknown error')
+      return json(res, 500, { error: 'Could not request a staff invite code.' })
     }
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/login') {

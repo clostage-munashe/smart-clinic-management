@@ -13,11 +13,11 @@ package.json   Root development scripts and shared dependencies
 ## Run locally
 
 1. Use Node.js 22.6 or later and install root dependencies with `npm install`.
-2. Copy `backend/.env.example` to `backend/.env` and set a private staff invite code.
+2. Copy `backend/.env.example` to `backend/.env`, set the Gemini key, approved staff email allowlist, and Resend email settings.
 3. Run `npm run dev` to start both the frontend and backend together.
 4. Copy `frontend/.env.example` to `frontend/.env.local` if the API URL differs from `http://localhost:8787`.
 
-Registration and login use the Node backend. Passwords are scrypt-hashed in a local SQLite database, bearer sessions expire after 24 hours, and doctor/nurse registration requires a clinic invite code. Set a private `STAFF_SIGNUP_CODE` in `backend/.env` before creating staff accounts.
+Registration and login use the Node backend. Passwords are scrypt-hashed in a local SQLite database, bearer sessions expire after 24 hours. Doctor and nurse invites are emailed as one-time codes that expire after 15 minutes. Configure `STAFF_ALLOWED_EMAILS` as a comma-separated allowlist of approved staff email addresses, plus `RESEND_API_KEY` and a verified `CONTACT_FROM_EMAIL` in `backend/.env`. Only allowlisted staff addresses receive codes. The signup screen sends the code to the staff member's email and verifies it during registration.
 
 The local assistant uses a Gemini API key configured as `GEMINI_API_KEY` in `backend/.env`. Never put this key in a `VITE_` variable or frontend code. Create/manage the key in Google AI Studio. The backend restricts the assistant to general platform and clinic-operations help, not diagnosis or treatment advice. `GEMINI_MODEL` is optional and defaults to `gemini-3.8-flash`.
 
@@ -26,6 +26,8 @@ For contact form email delivery, set `CONTACT_RECIPIENT_EMAIL`, `CONTACT_FROM_EM
 ## Deploy chat on Vercel
 
 The Vercel deployment serves the frontend and the `api/assistant.js` serverless endpoint. In the Vercel project, add `GEMINI_API_KEY` as a server-side Environment Variable for Production (and Preview if needed), then redeploy. Optionally set `GEMINI_MODEL`; the default is `gemini-3.8-flash`. Never use a `VITE_` prefix for the key. The local Node API uses `backend/.env`, while the Vercel function reads Vercel project environment variables.
+
+For live registration, login, and staff invite email, deploy the Node backend to a persistent Node host and set Vercel's `VITE_API_URL` to that backend URL. Set the backend's `FRONTEND_ORIGIN` to the deployed site origin. The SQLite database is local to the backend host, so use persistent storage or a managed database before relying on live accounts.
 
 The Vercel assistant endpoint returns a visible setup or provider error when a key is missing, invalid, over quota, or cannot access the selected model.
 
