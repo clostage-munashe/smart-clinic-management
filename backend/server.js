@@ -16,6 +16,7 @@ const port = Number(process.env.PORT || 8787)
 const allowedOrigin = process.env.FRONTEND_ORIGIN || 'http://localhost:5173'
 let geminiApiKey = process.env.GEMINI_API_KEY
 let geminiModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash'
+let geminiFallbackModel = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite'
 let resendApiKey = process.env.RESEND_API_KEY
 let supportEmail = process.env.CONTACT_RECIPIENT_EMAIL
 let fromEmail = process.env.CONTACT_FROM_EMAIL
@@ -34,6 +35,7 @@ function refreshIntegrationConfig() {
   } catch { /* environment variables may be supplied by the host */ }
   geminiApiKey = process.env.GEMINI_API_KEY
   geminiModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash'
+  geminiFallbackModel = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite'
   resendApiKey = process.env.RESEND_API_KEY
   supportEmail = process.env.CONTACT_RECIPIENT_EMAIL
   fromEmail = process.env.CONTACT_FROM_EMAIL
@@ -358,29 +360,43 @@ const server = createServer(async (req, res) => {
   if (!geminiApiKey) return json(res, 200, { answer: demoAssistantReply(message), mode: 'demo' })
 
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': geminiApiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: "You are Smart Clinic's general platform assistant. Answer questions about using the app and general clinic operations. Do not diagnose, triage, recommend treatment or medication, or ask for personal patient data. If asked for medical advice or emergencies, direct the person to a qualified clinician or local emergency services. Be concise and clearly state uncertainty." }] },
-        contents: [{ role: 'user', parts: [{ text: message.trim() }] }],
-        generationConfig: { maxOutputTokens: 350 },
-      }),
-      signal: AbortSignal.timeout(30_000),
-    })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) {
+    const models = [...new Set([geminiModel, geminiFallbackModel])]
+    let lastStatus = 0
+    let lastCode = 'unknown_error'
+    for (let index = 0; index < models.length; index += 1) {
+      const activeModel = models[index]
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': geminiApiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: "You are Smart Clinic's general platform assistant. Answer questions about using the app and general clinic operations. Do not diagnose, triage, recommend treatment or medication, or ask for personal patient data. If asked for medical advice or emergencies, direct the person to a qualified clinician or local emergency services. Be concise and clearly state uncertainty." }] },
+          contents: [{ role: 'user', parts: [{ text: message.trim() }] }],
+          generationConfig: { maxOutputTokens: 350 },
+        }),
+        signal: AbortSignal.timeout(15_000),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (response.ok) {
+        const answer = (data.candidates?.[0]?.content?.parts || []).map(item => item.text || '').join('\n').trim()
+        if (!answer) return json(res, 502, { error: 'The assistant returned no text.' })
+        return json(res, 200, { answer, mode: 'ai', model: activeModel })
+      }
+
       const apiError = data?.error || {}
-      const code = apiError.status || apiError.code || 'unknown_error'
-      console.error('Gemini request failed:', response.status, code)
-      const explanation = response.status === 429
-        ? 'Gemini has reached a request or usage limit. Check your Google AI Studio usage and billing. '
-        : `Gemini returned ${response.status} (${code}). Check the API key, model access and project settings. `
-      return json(res, 200, { answer: `${explanation}${demoAssistantReply(message)}`, mode: 'demo', providerError: code })
+      lastStatus = response.status
+      lastCode = apiError.status || apiError.code || 'unknown_error'
+      console.error('Gemini request failed:', response.status, lastCode, activeModel)
+      if (response.status === 429) {
+        const explanation = 'Gemini has reached a request or usage limit. Check your Google AI Studio usage and billing. '
+        return json(res, 200, { answer: `${explanation}${demoAssistantReply(message)}`, mode: 'demo', providerError: lastCode })
+      }
+      if (!(response.status === 503 || lastCode === 'UNAVAILABLE') || index === models.length - 1) break
     }
-    const answer = (data.candidates?.[0]?.content?.parts || []).map(item => item.text || '').join('\n').trim()
-    if (!answer) return json(res, 502, { error: 'The assistant returned no text.' })
-    return json(res, 200, { answer, mode: 'ai' })
+    if (lastStatus === 503 || lastCode === 'UNAVAILABLE') {
+      return json(res, 200, { answer: `Gemini is temporarily busy. Please try again in a moment. ${demoAssistantReply(message)}`, mode: 'demo', providerError: lastCode })
+    }
+    const explanation = `Gemini returned ${lastStatus} (${lastCode}). Check the API key and model access. `
+    return json(res, 200, { answer: `${explanation}${demoAssistantReply(message)}`, mode: 'demo', providerError: lastCode })
   } catch (error) {
     console.error('Gemini assistant request error:', error instanceof Error ? error.message : 'unknown error')
     return json(res, 200, { answer: demoAssistantReply(message), mode: 'demo' })
