@@ -113,7 +113,10 @@ function AssistantWidget(){
     let savedAnswer='I couldn’t get a response just now. Please try again.'
     try{
       const response=await fetch(`${API}/api/assistant`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})})
-      const data=await response.json() as {answer?:string;error?:string}
+      const responseText=await response.text()
+      let data:{answer?:string;error?:string}
+      try{data=JSON.parse(responseText) as {answer?:string;error?:string}}
+      catch{throw new Error(responseText.trim()?`The assistant server returned an invalid response (HTTP ${response.status}). Check the Vercel function logs and try again.`:`The assistant server returned an empty response (HTTP ${response.status}). It may have timed out; check the Vercel function logs and try again.`)}
       if(!response.ok)throw new Error(data.error||'Assistant request failed')
       savedAnswer=data.answer||'I don’t have an answer for that yet. Try asking about appointments, accounts or clinic directions.'
     }catch(error){

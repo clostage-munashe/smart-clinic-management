@@ -1,5 +1,10 @@
 {
   "outputDirectory": "frontend/dist",
+  "functions": {
+    "api/assistant.js": {
+      "maxDuration": 45
+    }
+  },
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ]
