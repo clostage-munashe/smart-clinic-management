@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import './App.css'
 
@@ -66,7 +66,9 @@ function AssistantWidget(){
   const [prompt,setPrompt]=useState('')
   const [busy,setBusy]=useState(false)
   const [reminded,setReminded]=useState(false)
+  const transcriptRef=useRef<HTMLDivElement>(null)
   const [messages,setMessages]=useState<ChatMessage[]>([{id:'welcome',role:'assistant',text:'Hi! I’m the Smart Clinic assistant. Ask me about appointments, accounts, clinic directions or using the app. What would you like help with?'}])
+  useEffect(()=>{transcriptRef.current?.scrollTo({top:transcriptRef.current.scrollHeight,behavior:'smooth'})},[messages,busy])
   useEffect(()=>{if(!signedInAt)return;const remaining=Math.max(0,24*60*60*1000-(Date.now()-signedInAt));const timer=window.setTimeout(()=>{setOpen(true);setReminded(true)},remaining);return()=>window.clearTimeout(timer)},[signedInAt])
   const ask=async(question:string)=>{
     const message=question.trim()
@@ -89,7 +91,7 @@ function AssistantWidget(){
     if(user){const old=JSON.parse(localStorage.getItem('smartclinic-faq')||'[]') as Question[];if(!old.some(item=>item.text.toLowerCase()===message.toLowerCase())){old.unshift({id:crypto.randomUUID(),text:message,answer:savedAnswer,date:new Date().toISOString()});localStorage.setItem('smartclinic-faq',JSON.stringify(old))}}
   }
   const send=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();void ask(prompt)}
-  return <div className="assistant"><button className="assistant-launch" onClick={()=>setOpen(!open)} aria-label="Open clinic assistant">{open?'×':'▱'}</button>{open&&<section className="assistant-panel"><header><span className="assistant-mark">✧</span><div><b>Clinic assistant</b><small>{reminded?'Your 24-hour check-in is here.':'AI platform help'}</small></div><button onClick={()=>setOpen(false)}>×</button></header><div className="chat-transcript" aria-live="polite">{messages.map(item=><div className={`chat-bubble ${item.role}`} key={item.id}>{item.text}</div>)}{messages.length===1&&<div className="chat-suggestions"><button onClick={()=>void ask('How do I book an appointment?')}>How do I book an appointment?</button><button onClick={()=>void ask('How can I find a clinic?')}>How can I find a clinic?</button></div>}</div><small className="chat-safety">General platform help only. Not for medical advice.</small><form onSubmit={send}><input value={prompt} onChange={event=>setPrompt(event.target.value)} placeholder="Type your question…" aria-label="Message the clinic assistant"/><button aria-label="Send question" disabled={busy}>{busy?'…':'→'}</button></form><Link to="/faq" onClick={()=>setOpen(false)}>Browse FAQs →</Link></section>}</div>
+  return <div className="assistant-widget"><button className="assistant-launch" onClick={()=>setOpen(!open)} aria-label="Open clinic assistant">{open?'×':'▱'}</button>{open&&<section className="assistant-panel"><header><span className="assistant-mark">✧</span><div><b>Clinic assistant</b><small>{reminded?'Your 24-hour check-in is here.':'AI platform help'}</small></div><button onClick={()=>setOpen(false)}>×</button></header><div className="chat-transcript" aria-live="polite" ref={transcriptRef}>{messages.map(item=><div className={`chat-bubble ${item.role}`} key={item.id}>{item.text}</div>)}{messages.length===1&&<div className="chat-suggestions"><button onClick={()=>void ask('How do I book an appointment?')}>How do I book an appointment?</button><button onClick={()=>void ask('How can I find a clinic?')}>How can I find a clinic?</button></div>}</div><small className="chat-safety">General platform help only. Not for medical advice.</small><form onSubmit={send}><input value={prompt} onChange={event=>setPrompt(event.target.value)} placeholder="Type your question…" aria-label="Message the clinic assistant"/><button aria-label="Send question" disabled={busy}>{busy?'…':'→'}</button></form><Link to="/faq" onClick={()=>setOpen(false)}>Browse FAQs →</Link></section>}</div>
 }
 function NotFound(){return <PageHeading eyebrow="SMART CLINIC" title="That page isn't here yet." description="Use the navigation to find a clinic feature."/>}
 function ProtectedDashboard({role}:{role:Role}){const user=getUser();return user?.role===role?<Dashboard role={role}/>:<Navigate to="/login" replace/>}
