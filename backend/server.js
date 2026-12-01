@@ -165,13 +165,6 @@ const server = createServer(async (req, res) => {
       const clinic = body.clinic
       if (name.length < 2 || name.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 10) return json(res, 400, { error: 'Enter a name, valid email, and password with at least 10 characters.' })
       if (!['patient', 'doctor', 'nurse'].includes(role) || !['Public clinic', 'Private clinic', 'Hospital'].includes(clinic)) return json(res, 400, { error: 'Select a valid role and clinic type.' })
-      if (role !== 'patient') {
-        const code = typeof body.staffCode === 'string' ? body.staffCode.trim() : ''
-        const codeHash = createHash('sha256').update(code).digest('hex')
-        const invite = db.prepare('SELECT id FROM staff_invites WHERE email=? AND code_hash=? AND used_at IS NULL AND expires_at>? ORDER BY created_at DESC LIMIT 1').get(email, codeHash, Date.now())
-        if (!invite) return json(res, 403, { error: 'Request a current staff invite code for this email before creating a doctor or nurse account.' })
-        db.prepare('UPDATE staff_invites SET used_at=? WHERE id=? AND used_at IS NULL').run(Date.now(), invite.id)
-      }
       const salt = randomBytes(16).toString('hex')
       const passwordHash = `${salt}$${scryptSync(password, salt, 64).toString('hex')}`
       const user = { id: randomBytes(16).toString('hex'), name, email, role, clinic_type: clinic }

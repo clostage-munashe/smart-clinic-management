@@ -41,3 +41,43 @@
 .service-select-note{font-size:9px;line-height:1.6;color:#7d8b95;margin:-9px 0 0}
 .live-map-wrap{position:relative;min-height:365px;height:100%;overflow:hidden;border-radius:7px;background:#e7f0ec}.live-map{display:block;width:100%;height:100%;min-height:365px;border:0}.map-attribution{position:absolute;right:7px;bottom:7px;background:#ffffffeb;padding:4px 7px;border-radius:4px;font-size:8px;color:#61727a}.map-attribution a{color:#247f78;text-decoration:underline}.location-info .location-updated,.location-info .location-privacy{font-size:8px;line-height:1.6;color:#758791}.location-info .location-privacy{padding:8px 9px;background:#f1f6f5;border-radius:6px}.location-info .sample-clinic .location-dot-off{height:7px;width:7px;background:#9daab0;border-radius:50%}.nearby-section{padding:28px 0 12px}.nearby-section h2,.market-demo-heading{font:600 21px Chillax;color:#294458;margin:10px 0 5px}.nearby-section>div:first-child>p,.market-demo-note{font-size:10px;line-height:1.7;color:#7d8b95;margin:0 0 16px}.nearby-list{display:grid;gap:8px}.nearby-list article{display:flex;align-items:center;gap:11px;background:#fff;border:1px solid #e8edef;border-radius:8px;padding:12px 14px;animation:softRise .3s ease both}.nearby-pin{width:30px;height:30px;flex:0 0 auto;display:grid;place-items:center;border-radius:8px;background:#edf6f3;color:#20877e;font-size:16px}.nearby-list article>div{display:grid;gap:4px;flex:1;min-width:0}.nearby-list article b{font-size:10px;color:#385166}.nearby-list article small{font-size:8px;color:#81909a;line-height:1.5}.nearby-list article>a{font-size:9px;color:#20877e;font-weight:600;white-space:nowrap}.market-banner>div{display:grid;justify-items:start;gap:8px}.market-banner .market-location-status{font-size:8px;line-height:1.6;color:#72828d}.market-map{height:300px;min-height:300px;margin:16px 0 8px}.market-map .live-map{min-height:300px}.market-demo-heading{margin-top:28px}.market-demo-note{margin-bottom:14px}
 @media(max-width:680px){.live-map-wrap,.live-map{min-height:260px}.market-map,.market-map .live-map{min-height:240px;height:240px}.nearby-list article{align-items:flex-start;flex-wrap:wrap}.nearby-list article>a{margin-left:41px}.nearby-section h2{font-size:18px}}
+
+/* Responsive application navigation for tablet and phone */
+@media(max-width:1024px){
+  .sidebar{width:min(285px,86vw);transform:translateX(-105%);transition:transform .22s ease;box-shadow:none}
+  .sidebar.sidebar-open{transform:translateX(0);box-shadow:12px 0 35px #102d3b35}
+  .app-main{margin-left:0}
+  .mobile-menu{display:block}
+  .mobile-scrim{display:block;position:fixed;z-index:25;inset:0;width:100%;height:100%;border:0;background:#102d3b78}
+  .topbar{padding-left:64px}
+}
+@media(min-width:1025px){.sidebar{transform:none}.mobile-menu,.mobile-scrim{display:none!important}}
+@media(max-width:720px){
+  .page-content{padding:30px 18px 0}
+  .topbar{height:60px;padding-right:16px}
+  .topbar-clinic{font-size:10px}
+  .topbar-actions{gap:10px}
+  .hero-page{grid-template-columns:1fr;padding-top:30px}
+  .hero-visual{min-height:260px}
+  .home-stats,.dash-cards{grid-template-columns:1fr;gap:10px}
+  .home-stats>i{display:none}
+  .location-panel,.booking-layout,.service-detail-hero{grid-template-columns:1fr}
+  .service-grid,.market-grid,.service-types-grid{grid-template-columns:1fr}
+  .contact-layout,.contact-fields{grid-template-columns:1fr}
+  .dashboard-panel{align-items:stretch;flex-direction:column}
+  .footer{align-items:flex-start;flex-direction:column}
+  .footer>div{gap:12px}
+  .assistant-panel{position:fixed;right:12px;bottom:82px;width:min(390px,calc(100vw - 24px))}
+  .assistant-widget{right:14px;bottom:14px}
+}
+@media(min-width:721px) and (max-width:1024px){
+  .page-content{padding:36px 26px 0}
+  .feature-grid,.service-grid,.market-grid,.service-types-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .booking-layout{grid-template-columns:minmax(0,1.4fr) minmax(220px,.8fr)}
+}
+.verified-directory-card{display:flex;align-items:center;gap:13px;padding:16px;background:#fff;border:1px solid #e5eceb;border-radius:9px}
+.verified-directory-card>div{display:grid;gap:5px;flex:1;min-width:0}
+.verified-directory-card b{font-size:11px;color:#314b5d}
+.verified-directory-card small{font-size:9px;line-height:1.6;color:#778892}
+.verified-mark{flex:0 0 auto;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:#e7f5ef;color:#1c806d;font-weight:700}
+@media(max-width:680px){.verified-directory-card{align-items:flex-start;flex-wrap:wrap}.verified-directory-card .button{margin-left:41px}}
