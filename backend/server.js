@@ -52,6 +52,7 @@ db.exec(`
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK(role IN ('patient','doctor','nurse')),
     clinic_type TEXT NOT NULL CHECK(clinic_type IN ('Public clinic','Private clinic','Hospital')),
+    specialty TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE TABLE IF NOT EXISTS sessions (
@@ -70,6 +71,15 @@ db.exec(`
     visit_notes TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Confirmed','Cancelled')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS provider_availability (
+    id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    weekday INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6),
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+    UNIQUE(provider_id,weekday,start_time,end_time)
   );
   CREATE TABLE IF NOT EXISTS contact_messages (
     id TEXT PRIMARY KEY,
@@ -94,6 +104,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
   CREATE INDEX IF NOT EXISTS staff_invites_email_idx ON staff_invites(email, expires_at);
 `)
+try { db.exec('ALTER TABLE users ADD COLUMN specialty TEXT') } catch { /* existing database already has the column */ }
 
 async function readBody(req) {
   let raw = ''
@@ -104,7 +115,7 @@ async function readBody(req) {
   try { return JSON.parse(raw || '{}') } catch { throw Object.assign(new Error('Expected a JSON request body'), { status: 400 }) }
 }
 
-const publicUser = row => ({ id: row.id, name: row.name, email: row.email, role: row.role, clinic: row.clinic_type })
+const publicUser = row => ({ id: row.id, name: row.name, email: row.email, role: row.role, clinic: row.clinic_type, specialty: row.specialty || '' })
 const tokenDigest = token => createHash('sha256').update(token).digest('hex')
 const getSessionUser = req => {
   const token = req.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]
@@ -150,7 +161,7 @@ const server = createServer(async (req, res) => {
   }
   if (origin && origin !== allowedOrigin && !localDevOrigin) return json(res, 403, { error: 'Origin not allowed' })
   res.setHeader('Access-Control-Allow-Origin', origin || allowedOrigin)
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end() }
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
@@ -163,12 +174,13 @@ const server = createServer(async (req, res) => {
       const password = typeof body.password === 'string' ? body.password : ''
       const role = body.role
       const clinic = body.clinic
+      const specialty = typeof body.specialty === 'string' ? body.specialty.trim().slice(0,80) : ''
       if (name.length < 2 || name.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 10) return json(res, 400, { error: 'Enter a name, valid email, and password with at least 10 characters.' })
       if (!['patient', 'doctor', 'nurse'].includes(role) || !['Public clinic', 'Private clinic', 'Hospital'].includes(clinic)) return json(res, 400, { error: 'Select a valid role and clinic type.' })
       const salt = randomBytes(16).toString('hex')
       const passwordHash = `${salt}$${scryptSync(password, salt, 64).toString('hex')}`
       const user = { id: randomBytes(16).toString('hex'), name, email, role, clinic_type: clinic }
-      db.prepare('INSERT INTO users(id,name,email,password_hash,role,clinic_type) VALUES(?,?,?,?,?,?)').run(user.id, name, email, passwordHash, role, clinic)
+      db.prepare('INSERT INTO users(id,name,email,password_hash,role,clinic_type,specialty) VALUES(?,?,?,?,?,?,?)').run(user.id, name, email, passwordHash, role, clinic, role === 'patient' ? '' : specialty)
       return json(res, 201, { user: publicUser(user), token: createSession(user), signedInAt: Date.now() })
     } catch (error) {
       if (error?.status) return json(res, error.status, { error: error.message })
@@ -176,6 +188,63 @@ const server = createServer(async (req, res) => {
       console.error('Registration failed:', error instanceof Error ? error.message : 'unknown error')
       return json(res, 500, { error: 'Could not create the account.' })
     }
+  }
+  if (url.pathname === '/api/providers' && req.method === 'GET') {
+    const session = getSessionUser(req)
+    if (!session || session.user.role !== 'patient') return json(res, 403, { error: 'Sign in with a patient account to find care providers.' })
+    const providers = db.prepare("SELECT id,name,role,COALESCE(specialty,'') AS specialty,clinic_type AS clinic FROM users WHERE role IN ('doctor','nurse') AND clinic_type=? AND (?='' OR lower(specialty)=lower(?)) ORDER BY name COLLATE NOCASE").all(session.user.clinic,url.searchParams.get('specialty')||'',url.searchParams.get('specialty')||'')
+    return json(res, 200, { providers })
+  }
+  const availabilityMatch = url.pathname.match(/^\/api\/providers\/([a-f0-9]+)\/schedule$/i)
+  if (availabilityMatch && req.method === 'GET') {
+    const session = getSessionUser(req)
+    if (!session || session.user.role !== 'patient') return json(res, 403, { error: 'Sign in with a patient account to view provider schedules.' })
+    const date = url.searchParams.get('date') || ''
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00+02:00`))) return json(res, 400, { error: 'Choose a valid appointment date.' })
+    const provider = db.prepare("SELECT id FROM users WHERE id=? AND role IN ('doctor','nurse') AND clinic_type=?").get(availabilityMatch[1], session.user.clinic)
+    if (!provider) return json(res, 404, { error: 'This provider is not available in your selected clinic type.' })
+    const weekday = new Date(`${date}T12:00:00+02:00`).getDay()
+    const ranges = db.prepare('SELECT start_time,end_time FROM provider_availability WHERE provider_id=? AND weekday=? AND active=1 ORDER BY start_time').all(provider.id, weekday)
+    const booked = new Set(db.prepare("SELECT preferred_time FROM appointments WHERE provider=? AND appointment_date=? AND status!='Cancelled'").all(provider.id, date).map(row => row.preferred_time))
+    const slots = []
+    for (const range of ranges) {
+      let minute = Number(range.start_time.slice(0,2))*60+Number(range.start_time.slice(3,5))
+      const finish = Number(range.end_time.slice(0,2))*60+Number(range.end_time.slice(3,5))
+      while (minute + 30 <= finish) {
+        const time = `${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`
+        const todayHarare = new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Harare',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
+        const currentHarare = new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Harare',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())
+        if (!booked.has(time) && (date > todayHarare || (date === todayHarare && time > currentHarare))) slots.push(time)
+        minute += 30
+      }
+    }
+    return json(res, 200, { date, slots, providerId: provider.id })
+  }
+  if (url.pathname === '/api/provider-availability' && req.method === 'PUT') {
+    const session = getSessionUser(req)
+    if (!session || !['doctor','nurse'].includes(session.user.role)) return json(res, 403, { error: 'Only a doctor or nurse can manage their schedule.' })
+    try {
+      const body = await readBody(req)
+      if (!Array.isArray(body.schedule) || body.schedule.length > 42) return json(res, 400, { error: 'Submit up to six schedule periods per weekday.' })
+      const valid = body.schedule.every(item => Number.isInteger(item.weekday) && item.weekday >= 0 && item.weekday <= 6 && /^([01]\d|2[0-3]):[0-5]\d$/.test(item.start) && /^([01]\d|2[0-3]):[0-5]\d$/.test(item.end) && item.start < item.end)
+      if (!valid) return json(res, 400, { error: 'Choose a valid weekday and start/end times.' })
+      const save = db.transaction(() => {
+        db.prepare('DELETE FROM provider_availability WHERE provider_id=?').run(session.user.id)
+        const insert = db.prepare('INSERT INTO provider_availability(id,provider_id,weekday,start_time,end_time) VALUES(?,?,?,?,?)')
+        for (const item of body.schedule) insert.run(randomBytes(16).toString('hex'),session.user.id,item.weekday,item.start,item.end)
+      })
+      save()
+      return json(res, 200, { schedule: body.schedule })
+    } catch (error) {
+      if (error?.status) return json(res,error.status,{error:error.message})
+      return json(res,500,{error:'Could not save your availability.'})
+    }
+  }
+  if (url.pathname === '/api/provider-availability' && req.method === 'GET') {
+    const session = getSessionUser(req)
+    if (!session || !['doctor','nurse'].includes(session.user.role)) return json(res, 403, { error: 'Only doctors and nurses can view their schedules.' })
+    const schedule = db.prepare('SELECT weekday,start_time AS start,end_time AS end FROM provider_availability WHERE provider_id=? AND active=1 ORDER BY weekday,start_time').all(session.user.id)
+    return json(res, 200, { schedule })
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/request-staff-invite') {
     try {
@@ -322,7 +391,7 @@ const server = createServer(async (req, res) => {
     const session = getSessionUser(req)
     if (!session) return json(res, 401, { error: 'Sign in required.' })
     if (req.method === 'GET') {
-      const records = db.prepare('SELECT id,service,provider,appointment_date AS date,preferred_time AS time,visit_notes AS notes,status,created_at AS createdAt FROM appointments WHERE user_id=? ORDER BY appointment_date').all(session.user.id)
+      const records = db.prepare('SELECT a.id,a.service,COALESCE(u.name,a.provider) AS provider,a.appointment_date AS date,a.preferred_time AS time,a.visit_notes AS notes,a.status,a.created_at AS createdAt FROM appointments a LEFT JOIN users u ON u.id=a.provider WHERE a.user_id=? ORDER BY a.appointment_date,a.preferred_time').all(session.user.id)
       return json(res, 200, { appointments: records })
     }
     try {
@@ -333,10 +402,22 @@ const server = createServer(async (req, res) => {
       const time = typeof body.time === 'string' ? body.time : ''
       const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : ''
       if (session.user.role !== 'patient') return json(res, 403, { error: 'Only patient accounts can request appointments.' })
-      if (!service || !provider || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !['Morning','Afternoon'].includes(time)) return json(res, 400, { error: 'Complete the service, provider, date, and preferred time.' })
+      if (!service || !provider || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || Number.isNaN(Date.parse(`${date}T00:00:00+02:00`))) return json(res, 400, { error: 'Choose a service, provider, valid date, and available time.' })
+      const weekday = new Date(`${date}T12:00:00+02:00`).getDay()
+      const providerExists = db.prepare("SELECT id,name FROM users WHERE id=? AND role IN ('doctor','nurse') AND clinic_type=?").get(provider,session.user.clinic)
+      if (!providerExists) return json(res, 404, { error: 'Choose a provider registered for your selected clinic type.' })
+      const slotEndMinutes = Number(time.slice(0,2))*60+Number(time.slice(3,5))+30
+      const slotEnd = slotEndMinutes < 1440 ? `${String(Math.floor(slotEndMinutes/60)).padStart(2,'0')}:${String(slotEndMinutes%60).padStart(2,'0')}` : '24:00'
+      const todayHarare = new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Harare',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
+      const currentHarare = new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Harare',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())
+      if (date < todayHarare || (date === todayHarare && time <= currentHarare)) return json(res, 400, { error: 'Choose a future date and time in the Africa/Harare time zone.' })
+      const scheduled = slotEndMinutes < 1440 && db.prepare('SELECT 1 AS available FROM provider_availability WHERE provider_id=? AND weekday=? AND active=1 AND start_time<=? AND end_time>=? LIMIT 1').get(provider,weekday,time,slotEnd)
+      if (!scheduled) return json(res, 409, { error: 'This provider has not marked that time as available. Choose a time from their published schedule.' })
+      const conflict = db.prepare("SELECT 1 FROM appointments WHERE provider=? AND appointment_date=? AND preferred_time=? AND status!='Cancelled' LIMIT 1").get(provider,date,time)
+      if (conflict) return json(res, 409, { error: 'That time was just booked. Refresh the schedule and choose another slot.' })
       const id = randomBytes(16).toString('hex')
       db.prepare('INSERT INTO appointments(id,user_id,service,provider,appointment_date,preferred_time,visit_notes) VALUES(?,?,?,?,?,?,?)').run(id, session.user.id, service, provider, date, time, notes)
-      return json(res, 201, { appointment: { id, service, provider, date, time, notes, status: 'Pending' } })
+      return json(res, 201, { appointment: { id, service, provider: providerExists.name, date, time, notes, status: 'Pending' } })
     } catch (error) {
       if (error?.status) return json(res, error.status, { error: error.message })
       console.error('Appointment request failed:', error instanceof Error ? error.message : 'unknown error')
