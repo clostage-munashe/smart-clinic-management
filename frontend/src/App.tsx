@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import './App.css'
-import { DirectoryFooter, DirectoryHeader, DirectoryPage, DirectoryProfilePage } from './DoctorDirectory'
+import { DirectoryPage, DirectoryProfilePage } from './DoctorDirectory'
 
 type Role = 'patient' | 'doctor' | 'nurse'
 type User = { id?: string; name: string; email: string; role: Role; clinic: string; signedInAt: number; token?: string }
@@ -148,6 +148,6 @@ function AssistantWidget(){
 }
 function NotFound(){return <PageHeading eyebrow="SMART CLINIC" title="That page isn't here yet." description="Use the navigation to find a clinic feature."/>}
 function ProtectedDashboard({role}:{role:Role}){const user=getUser();return user?.role===role?<Dashboard role={role}/>:<Navigate to="/login" replace/>}
-function ProviderProfileRouter(){const {id=""}=useParams();return id.startsWith("sample-")?<DirectoryProfilePage/>:<div className="directory-page"><DirectoryHeader/><ProviderProfile/><DirectoryFooter/></div>}
+function ProviderProfileRouter(){const {id=""}=useParams();return id.startsWith("sample-")?<DirectoryProfilePage/>:<div className="directory-page"><ProviderProfile/></div>}
 function App(){return <BrowserRouter><Layout><Routes><Route path="/" element={<Home/>}/><Route path="/features" element={<Features/>}/><Route path="/about" element={<About/>}/><Route path="/services" element={<Services/>}/><Route path="/services/:slug" element={<ServiceDetail/>}/><Route path="/contact" element={<Contact/>}/><Route path="/locations" element={<Locations/>}/><Route path="/marketplace" element={<Marketplace/>}/><Route path="/pharmacy-consultation" element={<PatientOnly><PharmacyConsultation/></PatientOnly>}/><Route path="/signup" element={<Signup/>}/><Route path="/login" element={<Login/>}/><Route path="/appointments" element={<PatientOnly><Appointments/></PatientOnly>}/><Route path="/doctors" element={<PatientOnly><DirectoryPage/></PatientOnly>}/><Route path="/doctors/:id" element={<PatientOnly><ProviderProfileRouter/></PatientOnly>}/><Route path="/doctor/schedule" element={<StaffOnly><ProviderSchedule/></StaffOnly>}/><Route path="/nurse/schedule" element={<StaffOnly><ProviderSchedule/></StaffOnly>}/><Route path="/faq" element={<FAQ/>}/><Route path="/testimonials" element={<Testimonials/>}/><Route path="/privacy" element={<Privacy/>}/><Route path="/profile" element={<Profile/>}/><Route path="/patient/dashboard" element={<ProtectedDashboard role="patient"/>}/><Route path="/doctor/dashboard" element={<ProtectedDashboard role="doctor"/>}/><Route path="/nurse/dashboard" element={<ProtectedDashboard role="nurse"/>}/><Route path="*" element={<NotFound/>}/></Routes></Layout></BrowserRouter>}
 export default App
